@@ -240,6 +240,94 @@ struct
          "P4\n2 2\n" (magic, dims, one separator byte) before raw bits. *)
       val () = check "encodeBinary PBM header has no maxval line"
                  (String.isPrefix "P4\n2 2\n" binaryPbm)
+
+      (* --------------------- strict numbers and comments ----------------- *)
+      val () = section "decode: numbers are plain digits, comments may be glued"
+      val bytes = Byte.stringToBytes
+      fun rejects name s = check name (decode (bytes s) = NONE)
+      fun decodesTo name (px, s) =
+        case decode (bytes s) of
+          SOME d => checkPixels name (W8V.fromList (map Word8.fromInt px), #pixels d)
+        | NONE => check name false
+      val () = rejects "trailing letters in a sample" "P2\n1 1\n255\n7up\n"
+      val () = rejects "trailing letters in a header field" "P2\n1x 1\n255\n7\n"
+      val () = rejects "plus sign" "P2\n1 1\n255\n+7\n"
+      val () = rejects "minus zero" "P2\n1 1\n255\n~0\n"
+      val () = rejects "vertical tab before a number" "P2\n1 1\n255\n\0117\n"
+      val () = rejects "field of 2^31" "P2\n2147483648 1\n255\n7\n"
+      val () = rejects "field of 2^32 + 1" "P2\n4294967297 1\n255\n7\n"
+      val () = decodesTo "leading zeros" ([7], "P2\n01 1\n255\n007")
+      val () = decodesTo "comment glued to maxval, binary"
+                 ([65], "P5\n1 1\n255# c\nA")
+      val () = decodesTo "comment glued to height, PBM binary"
+                 ([0, 1], "P4\n2 1# c\nA")
+      val () = decodesTo "comment glued to a sample" ([7, 8], "P2\n2 1\n255\n7# c\n8\n")
+      val () = decodesTo "comment ended by CR" ([7], "P2 1 1 255 # c\r7\n")
+      val () = rejects "comment glued to maxval runs to end of input" "P5\n1 1\n255# c"
+
+      val () = section "decode: plain raster too short for the header"
+      (* all these sample counts fit a 32-bit int, so only the length check stops
+         the decoder from allocating the whole raster first *)
+      val () = rejects "P1 30000x30000, no samples" "P1\n30000 30000\n"
+      val () = rejects "P2 30000x30000, one sample" "P2\n30000 30000\n255\n1"
+      val () = rejects "P3 20000x20000, no samples" "P3\n20000 20000\n255\n"
+      val () = decodesTo "P1 with exactly one byte per sample" ([1, 0, 1], "P1\n3 1\n101")
+      val () = rejects "P1 one sample short" "P1\n3 1\n10"
+
+      (* --------------------- encoders reject invalid images --------------- *)
+      val () = section "encode: invalid images raise Invalid"
+      fun invalid name (format, w, h, maxval, px) =
+        let
+          val img = { format = format, width = w, height = h, maxval = maxval
+                    , pixels = W8V.fromList (map Word8.fromInt px) }
+          fun raises enc = (ignore (enc img); false) handle Invalid _ => true | _ => false
+        in
+          check (name ^ ", ascii") (raises encodeAscii);
+          check (name ^ ", binary") (raises encodeBinary)
+        end
+      val () = invalid "PGM sample above maxval" (PGM, 1, 1, 10, [20])
+      val () = invalid "PPM sample above maxval" (PPM, 1, 1, 10, [10, 10, 11])
+      val () = invalid "PBM sample 2" (PBM, 1, 1, 1, [2])
+      val () = invalid "PBM maxval 255" (PBM, 1, 1, 255, [1])
+      val () = invalid "maxval 256" (PGM, 1, 1, 256, [1])
+      val () = invalid "zero width" (PGM, 0, 1, 255, [])
+      val () = invalid "wrong pixel count" (PGM, 2, 1, 255, [1])
+      val () = invalid "size beyond int" (PGM, 65536, 65536, 255, [])
+      val () = roundTripBoth "PGM sample equal to maxval"
+                 { format = PGM, width = 1, height = 1, maxval = 10
+                 , pixels = W8V.fromList [0w10] }
+
+      (* --------------------- plain lines are at most 70 characters -------- *)
+      val () = section "encodeAscii: lines of at most 70 characters"
+      fun lineLengths img =
+        List.map size (String.fields (fn c => c = #"\n")
+                         (Byte.bytesToString (encodeAscii img)))
+      fun flat (format, w, h, maxval, x) : image =
+        { format = format, width = w, height = h, maxval = maxval
+        , pixels = W8V.tabulate ((case format of PPM => 3 | _ => 1) * w * h, fn _ => x) }
+      val wide = flat (PGM, 18, 1, 255, 0w255)
+      val () = checkIntList "18 three-digit samples wrap" ([2, 4, 3, 67, 3, 0], lineLengths wide)
+      val () = roundTripAscii "18x1 PGM" wide
+      (* 35 one-digit samples take 69 characters, 36 would take 71 *)
+      val () = checkIntList "35 one-digit samples fit" ([2, 4, 3, 69, 0],
+                 lineLengths (flat (PGM, 35, 1, 255, 0w7)))
+      val () = checkIntList "36 one-digit samples wrap" ([2, 4, 3, 69, 1, 0],
+                 lineLengths (flat (PGM, 36, 1, 255, 0w7)))
+      val seventy : image =
+        { format = PGM, width = 19, height = 1, maxval = 255
+        , pixels = W8V.tabulate (19, fn k => if k < 14 then 0w255 else 0w7) }
+      (* 14*3 + 5*1 digits + 18 spaces = 65; widening five more digits gives 70 *)
+      val seventy' : image =
+        { format = PGM, width = 19, height = 1, maxval = 255
+        , pixels = W8V.tabulate (19, fn k => if k < 14 then 0w255 else 0w77) }
+      val () = checkIntList "65-character line" ([2, 4, 3, 65, 0], lineLengths seventy)
+      val () = checkIntList "70-character line is not wrapped"
+                 ([2, 4, 3, 70, 0], lineLengths seventy')
+      val widePpm = flat (PPM, 40, 2, 255, 0w200)
+      val () = check "wide PPM: no line over 70"
+                 (List.all (fn n => n <= 70) (lineLengths widePpm))
+      val () = roundTripAscii "40x2 PPM" widePpm
+      val () = roundTripAscii "100x3 PBM" (pbmImage (100, 3))
     in
       Harness.run ()
     end

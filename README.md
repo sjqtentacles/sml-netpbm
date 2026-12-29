@@ -10,7 +10,9 @@ and **binary** ("raw", magic `P4`/`P5`/`P6`) variants of each.
 No dependencies, no FFI, threads, clock, or randomness: the same input
 always produces the same output under **MLton** and **Poly/ML**. Decoders
 are total — malformed input, the wrong magic for the entry point used, or
-an unsupported maxval all yield `NONE` rather than raising.
+an unsupported maxval all yield `NONE` rather than raising. The encoders
+raise `Invalid` for an image record that is not valid (bad dimensions or
+maxval, wrong `pixels` length, or a sample above `maxval`).
 
 Netpbm files are a 2-byte magic number, then whitespace-separated ASCII
 decimal header fields (width, height, and — for PGM/PPM only — maxval),
@@ -45,6 +47,7 @@ maxval field: its samples are always a single bit. After the header:
 signature NETPBM =
 sig
   datatype format = PBM | PGM | PPM
+  exception Invalid of string         (* encoders only *)
 
   type image =
     { format : format
@@ -132,14 +135,14 @@ examples/
   demo.sml     builds PBM/PGM/PPM fixtures and round-trips both variants
 test/
   harness.sml  shared assertion harness
-  test.sml     round trips, known-good vectors, header edge cases (197 checks)
+  test.sml     round trips, known-good vectors, header edge cases (262 checks)
   entry.sml / main.sml
 tools/polybuild  Poly/ML build wrapper
 ```
 
 ## Tests
 
-197 deterministic checks: encode-then-decode round trips for PBM/PGM/PPM
+262 deterministic checks: encode-then-decode round trips for PBM/PGM/PPM
 across both ASCII and binary variants at several shapes (square, tall,
 wide, 1x1, byte-boundary-crossing PBM row widths, non-default `maxval`);
 `decode`'s magic-number dispatch; the variant-specific entry points

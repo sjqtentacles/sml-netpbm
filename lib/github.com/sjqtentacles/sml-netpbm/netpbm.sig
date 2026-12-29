@@ -9,8 +9,9 @@
 
    A file is a 2-byte magic number ("P1".."P6"), then whitespace-separated
    ASCII decimal header fields (width, height, and — for PGM/PPM only —
-   maxval), where `#` starts a comment that runs to end-of-line and counts
-   as whitespace. PBM has no maxval field (its samples are always 1 bit).
+   maxval), where `#` starts a comment that runs to end-of-line (CR or LF)
+   and counts as whitespace, even directly after a number. PBM has no
+   maxval field (its samples are always 1 bit).
    After the header:
 
      - ASCII variants (P1/P2/P3): pixel samples as whitespace-separated
@@ -36,6 +37,11 @@ signature NETPBM =
 sig
   datatype format = PBM | PGM | PPM
 
+  (* Raised by the encoders, with a reason, for an image that breaks the rules
+     stated on `image`: non-positive dimensions, maxval out of range, a pixel
+     vector of the wrong length, or a sample above maxval. *)
+  exception Invalid of string
+
   type image =
     { format : format
     , width  : int
@@ -57,9 +63,11 @@ sig
   (* Dispatches on the magic number to decodeAscii or decodeBinary. *)
   val decode : Word8Vector.vector -> image option
 
-  (* Encode to the ASCII variant matching `#format` (P1/P2/P3). *)
+  (* Encode to the ASCII variant matching `#format` (P1/P2/P3). Raster lines
+     are at most 70 characters long. Raises `Invalid`. *)
   val encodeAscii  : image -> Word8Vector.vector
 
-  (* Encode to the binary variant matching `#format` (P4/P5/P6). *)
+  (* Encode to the binary variant matching `#format` (P4/P5/P6). Raises
+     `Invalid`. *)
   val encodeBinary : image -> Word8Vector.vector
 end
