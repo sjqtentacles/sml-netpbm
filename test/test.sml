@@ -253,7 +253,11 @@ struct
       val () = rejects "trailing letters in a header field" "P2\n1x 1\n255\n7\n"
       val () = rejects "plus sign" "P2\n1 1\n255\n+7\n"
       val () = rejects "minus zero" "P2\n1 1\n255\n~0\n"
-      val () = rejects "vertical tab before a number" "P2\n1 1\n255\n\0117\n"
+      val () = decodesTo "vertical tab before a number" ([7], "P2\n1 1\n255\n\0117\n")
+      val () = decodesTo "form feed after a number" ([7, 8], "P2\n2 1\n255\n7\0128\n")
+      val () = decodesTo "form feed on a line of its own"
+                 ([7, 8], "P2\n2 1\n255\n7\n\012\n8\n")
+      val () = decodesTo "form feed between PBM bits" ([1, 0], "P1\n2 1\n1\0120\n")
       val () = rejects "field of 2^31" "P2\n2147483648 1\n255\n7\n"
       val () = rejects "field of 2^32 + 1" "P2\n4294967297 1\n255\n7\n"
       val () = decodesTo "leading zeros" ([7], "P2\n01 1\n255\n007")

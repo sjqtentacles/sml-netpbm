@@ -27,9 +27,11 @@ struct
   fun b2i (b : W8.word) = W8.toInt b
   fun i2b (i : int) : W8.word = W8.fromInt i
 
+  (* The format pages list only blank, TAB, CR and LF; VT and FF are accepted
+     too, as C's isspace and other readers do. *)
   fun isWs (c : W8.word) =
-    c = 0wx20 (* space *) orelse c = 0wx09 (* tab *)
-    orelse c = 0wx0A (* LF *) orelse c = 0wx0D (* CR *)
+    c = 0wx20 (* space *) orelse (c >= 0wx09 andalso c <= 0wx0D)
+    (* TAB, LF, VT, FF, CR *)
 
   (* Index of the CR or LF ending the comment that contains `j`. *)
   fun commentEnd (v : W8V.vector, j) =

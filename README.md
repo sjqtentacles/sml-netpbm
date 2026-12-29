@@ -135,14 +135,14 @@ examples/
   demo.sml     builds PBM/PGM/PPM fixtures and round-trips both variants
 test/
   harness.sml  shared assertion harness
-  test.sml     round trips, known-good vectors, header edge cases (262 checks)
+  test.sml     round trips, known-good vectors, header edge cases (265 checks)
   entry.sml / main.sml
 tools/polybuild  Poly/ML build wrapper
 ```
 
 ## Tests
 
-262 deterministic checks: encode-then-decode round trips for PBM/PGM/PPM
+265 deterministic checks: encode-then-decode round trips for PBM/PGM/PPM
 across both ASCII and binary variants at several shapes (square, tall,
 wide, 1x1, byte-boundary-crossing PBM row widths, non-default `maxval`);
 `decode`'s magic-number dispatch; the variant-specific entry points

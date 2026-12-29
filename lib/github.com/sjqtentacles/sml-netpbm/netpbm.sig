@@ -10,8 +10,9 @@
    A file is a 2-byte magic number ("P1".."P6"), then whitespace-separated
    ASCII decimal header fields (width, height, and — for PGM/PPM only —
    maxval), where `#` starts a comment that runs to end-of-line (CR or LF)
-   and counts as whitespace, even directly after a number. PBM has no
-   maxval field (its samples are always 1 bit).
+   and counts as whitespace, even directly after a number. Whitespace is
+   blank, TAB, LF, VT, FF or CR. PBM has no maxval field (its samples are
+   always 1 bit).
    After the header:
 
      - ASCII variants (P1/P2/P3): pixel samples as whitespace-separated
