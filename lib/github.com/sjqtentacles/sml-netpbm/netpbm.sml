@@ -21,12 +21,22 @@ struct
      turns it into `NONE`, keeping the decoders total. *)
   exception Malformed
 
+  (* Raised by the encoders for an image record that is not valid. *)
+  exception Invalid of string
+
   fun b2i (b : W8.word) = W8.toInt b
   fun i2b (i : int) : W8.word = W8.fromInt i
 
+  (* The format pages list only blank, TAB, CR and LF; VT and FF are accepted
+     too, as C's isspace and other readers do. *)
   fun isWs (c : W8.word) =
-    c = 0wx20 (* space *) orelse c = 0wx09 (* tab *)
-    orelse c = 0wx0A (* LF *) orelse c = 0wx0D (* CR *)
+    c = 0wx20 (* space *) orelse (c >= 0wx09 andalso c <= 0wx0D)
+    (* TAB, LF, VT, FF, CR *)
+
+  (* Index of the CR or LF ending the comment that contains `j`. *)
+  fun commentEnd (v : W8V.vector, j) =
+    if j >= W8V.length v orelse W8V.sub (v, j) = 0wx0A orelse W8V.sub (v, j) = 0wx0D
+    then j else commentEnd (v, j + 1)
 
   (* Skip whitespace and `#`..end-of-line comments (both count as
      whitespace in a Netpbm header/ASCII raster). *)
@@ -36,38 +46,35 @@ struct
       else
         let val c = W8V.sub (v, i) in
           if isWs c then skipWs (v, i + 1)
-          else if c = 0wx23 (* '#' *) then
-            let
-              fun toEol j = if j >= n orelse W8V.sub (v, j) = 0wx0A then j else toEol (j + 1)
-            in skipWs (v, toEol (i + 1)) end
+          else if c = 0wx23 (* '#' *) then skipWs (v, commentEnd (v, i + 1))
           else i
         end
     end
 
-  (* Next whitespace/comment-delimited token starting at or after `i`.
-     Raises Malformed at end-of-input (a token was expected but not found). *)
-  fun token (v : W8V.vector, i) =
+  (* Read the next unsigned decimal number starting at or after `i`, returning
+     it with the position just after its last digit. The digits must be followed
+     by whitespace, a comment or end-of-input. Bounded to the 32-bit range so
+     MLton (32-bit int) and Poly/ML (63-bit int) reject the same inputs. *)
+  fun intTok (v : W8V.vector, i) =
     let
-      val i = skipWs (v, i)
       val n = W8V.length v
-      val () = if i >= n then raise Malformed else ()
-      fun go j = if j >= n orelse isWs (W8V.sub (v, j)) then j else go (j + 1)
-      val j = go i
-    in (Byte.bytesToString (W8V.tabulate (j - i, fn k => W8V.sub (v, i + k))), j) end
-
-  (* Parse a token as a non-negative int, routed through IntInf and bounds-
-     checked into the 32-bit range so MLton (32-bit int) and Poly/ML
-     (63-bit int) reject the same out-of-range inputs (see sml-projects
-     int-precision convention). *)
-  fun intTok (v, i) =
-    let
-      val (s, j) = token (v, i)
+      val start = skipWs (v, i)
+      fun isDigit c = c >= 0wx30 andalso c <= 0wx39
+      fun go (j, acc) =
+        if j >= n then (acc, j)
+        else
+          let val c = W8V.sub (v, j) in
+            if isDigit c then
+              let val dig = b2i c - 0x30 in
+                if acc > (2147483647 - dig) div 10 then raise Malformed
+                else go (j + 1, acc * 10 + dig)
+              end
+            else if isWs c orelse c = 0wx23 (* '#' *) then (acc, j)
+            else raise Malformed
+          end
     in
-      case IntInf.fromString s of
-        SOME n =>
-          if n >= 0 andalso n <= 2147483647 then (IntInf.toInt n, j)
-          else raise Malformed
-      | NONE => raise Malformed
+      if start < n andalso isDigit (W8V.sub (v, start)) then go (start, 0)
+      else raise Malformed
     end
 
   (* ---------------- header ---------------- *)
@@ -106,11 +113,17 @@ struct
 
   (* ---------------- ASCII raster ---------------- *)
 
+  (* Every plain sample takes at least one byte, so an input too short for `n`
+     of them is rejected before the output array is allocated. *)
+  fun checkRoom (v, startPos, n) =
+    if n > W8V.length v - startPos then raise Malformed else ()
+
   (* PBM ASCII bits need no separating whitespace (each digit is a complete
      token by itself), so they're read one character at a time rather than
-     with `token`. *)
+     with `intTok`. *)
   fun readAsciiBits (v, startPos, n) =
     let
+      val () = checkRoom (v, startPos, n)
       val arr = W8A.array (n, 0w0 : W8.word)
       fun loop (k, pos) =
         if k >= n then ()
@@ -129,13 +142,14 @@ struct
 
   fun readAsciiSamples (v, startPos, n, maxval) =
     let
+      val () = checkRoom (v, startPos, n)
       val arr = W8A.array (n, 0w0 : W8.word)
       fun loop (k, pos) =
         if k >= n then ()
         else
           let
             val (value, pos') = intTok (v, pos)
-            val () = if value < 0 orelse value > maxval then raise Malformed else ()
+            val () = if value > maxval then raise Malformed else ()
           in W8A.update (arr, k, i2b value); loop (k + 1, pos') end
       val () = loop (0, startPos)
     in W8A.vector arr end
@@ -164,7 +178,11 @@ struct
       val () = if not (isBinaryKind (#kind h)) then raise Malformed else ()
       val fmt = formatOfKind (#kind h)
       val w = #width h and ht = #height h and mv = #maxval h
-      val sepPos = #pos h
+      (* a comment glued to the last header number ends at its CR/LF, which is
+         then the single separator byte *)
+      val sepPos =
+        if #pos h < W8V.length v andalso W8V.sub (v, #pos h) = 0wx23 (* '#' *)
+        then commentEnd (v, #pos h) else #pos h
       val () = if sepPos >= W8V.length v then raise Malformed else ()
       val () = if not (isWs (W8V.sub (v, sepPos))) then raise Malformed else ()
       val rasterStart = sepPos + 1
@@ -223,14 +241,19 @@ struct
 
   fun validateImage ({ format, width, height, maxval, pixels } : image) =
     let
-      val () = if width <= 0 orelse height <= 0 then raise Malformed else ()
+      fun need ok msg = if ok then () else raise Invalid msg
+      val () = need (width > 0 andalso height > 0) "width and height must be positive"
       val () =
         case format of
-          PBM => if maxval <> 1 then raise Malformed else ()
-        | _ => if maxval <= 0 orelse maxval > 255 then raise Malformed else ()
-      val () =
-        if W8V.length pixels <> channelsOf format * width * height
-        then raise Malformed else ()
+          PBM => need (maxval = 1) "maxval of a PBM must be 1"
+        | _ => need (maxval > 0 andalso maxval <= 255) "maxval must be in 1..255"
+      (* the product may not fit an int *)
+      val samples = IntInf.fromInt (channelsOf format) * IntInf.fromInt width
+                    * IntInf.fromInt height
+      val () = need (IntInf.fromInt (W8V.length pixels) = samples)
+                 "pixels does not hold width * height samples"
+      val () = need (not (W8V.exists (fn b => b2i b > maxval) pixels))
+                 "sample exceeds maxval"
     in () end
 
   fun encodeAscii (img as { format, width, height, maxval, pixels } : image) : W8V.vector =
@@ -245,12 +268,20 @@ struct
         case format of
           PBM => if b2i (W8V.sub (pixels, k)) = 0 then "0" else "1"
         | _ => Int.toString (b2i (W8V.sub (pixels, k)))
-      val body =
-        String.concatWith "\n"
-          (List.tabulate (height, fn row =>
-             String.concatWith " "
-               (List.tabulate (perRow, fn c => sampleStr (row * perRow + c)))))
-    in Byte.stringToBytes (header ^ body ^ "\n") end
+      val total = W8V.length pixels
+      (* Each image row starts a new line, and is broken further so that no
+         line exceeds the 70 characters the plain formats allow. `col` is the
+         length of the line so far. *)
+      fun go (k, col, acc) =
+        if k >= total then String.concat (List.rev ("\n" :: acc))
+        else
+          let val s = sampleStr k in
+            if k = 0 then go (1, size s, [s])
+            else if k mod perRow = 0 orelse col + 1 + size s > 70
+            then go (k + 1, size s, s :: "\n" :: acc)
+            else go (k + 1, col + 1 + size s, s :: " " :: acc)
+          end
+    in Byte.stringToBytes (header ^ go (0, 0, [])) end
 
   fun encodeBinary (img as { format, width, height, maxval, pixels } : image) : W8V.vector =
     let
